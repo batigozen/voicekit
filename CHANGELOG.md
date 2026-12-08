@@ -11,6 +11,13 @@ contract and will not change without a major version.
   GHCR tagged with the commit SHA), `scan` (Trivy gate on fixable HIGH/CRITICAL, CycloneDX SBOM as an
   artifact) and `sign` (keyless cosign via the workflow's OIDC identity, verified in the same run).
 - Every third-party action is pinned to a commit SHA.
+- Dependabot for pip, Docker and GitHub Actions, so the base image (and therefore the Trivy gate)
+  stays current.
+
+### Fixed
+
+- The image now upgrades its Debian packages at build time: the first pipeline run failed the Trivy
+  gate on real, fixable CVEs in the `python:3.12-slim` base (OpenSSL 3.5.9, libzstd1).
 
 ### Changed
 
