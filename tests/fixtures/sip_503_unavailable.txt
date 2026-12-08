@@ -1,0 +1,9 @@
+SIP/2.0 503 Service Unavailable
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK55667788;rport
+From: <sip:voicekit@127.0.0.1>;tag=55667788
+To: <sip:carrier.example.net:5060>;tag=carr-503
+Call-ID: aaaaaaaa-1111-2222-3333-444444444444@127.0.0.1
+CSeq: 1 OPTIONS
+Retry-After: 30
+Content-Length: 0
+

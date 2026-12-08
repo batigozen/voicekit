@@ -1,0 +1,2 @@
+GARBAGE NOT A SIP MESSAGE
+Via: invalid

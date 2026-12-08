@@ -1,1 +1,109 @@
 # voicekit
+
+`voicekit` is a lightweight Python 3.12 service for monitoring SIP trunks and summarizing voice quality from Call Detail Records (CDRs). Built for telecom operations teams running on Kubernetes, it actively probes SIP peers with UDP `OPTIONS` pings, aggregates per-trunk and hourly ASR/PDD/duration statistics from CDR exports, and exposes Prometheus metrics alongside `/healthz` and `/readyz` probes with a single runtime dependency (`pyyaml`).
+
+## Quickstart
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+pip install -e '.[dev]'
+```
+
+Configuration defaults to `trunks.yaml` (see `trunks.yaml.example`) and supports environment variable overrides: `VOICEKIT_TRUNKS_FILE`, `VOICEKIT_PROBE_TIMEOUT`, `VOICEKIT_PROBE_INTERVAL`, and `VOICEKIT_HTTP_PORT`. Missing or invalid configuration logs `config_error` to stderr and exits `2`.
+
+## Commands
+
+### 1. `voicekit probe`
+
+Sends one RFC 3261 SIP `OPTIONS` request per configured trunk over UDP, prints an aligned status table to stdout (logs on stderr), and exits `0` only if every trunk answers `2xx` (`1` otherwise, `2` on config error).
+
+```text
+$ voicekit probe --config trunks.yaml.example
+2026-12-08 20:02:53,048 WARNING voicekit.probe: SIP probe failed for trunk=asterisk-local (127.0.0.1:5060) reason=unreachable detail=[Errno 111] Connection refused
+TRUNK           STATUS  CODE  RTT_MS  ERROR
+--------------  ------  ----  ------  -------------------------------------------
+asterisk-local  FAIL       -       -  unreachable: [Errno 111] Connection refused
+```
+
+### 2. `voicekit report`
+
+Parses a CDR CSV (`call_id,trunk,started_at,answered_at,ended_at,destination`), optionally slices a trailing `--window` (e.g. `15m`, `1h`), and outputs per-trunk and UTC hourly tables with totals. Malformed input exits `2` with a single error naming the offending CSV row number.
+
+```text
+$ voicekit report --cdr sample/cdrs.csv
+By Trunk
+TRUNK           ATTEMPTED  ANSWERED    ASR  MEAN_PDD_S  P95_PDD_S  MEAN_DUR_S
+--------------  ---------  --------  -----  ----------  ---------  ----------
+asterisk-local         14        13  92.9%       0.737      1.306       163.1
+carrier-east           14        11  78.6%       1.739      3.200       194.5
+carrier-west           14         9  64.3%       3.433      5.920       167.8
+--------------  ---------  --------  -----  ----------  ---------  ----------
+TOTAL                  42        33  78.6%       1.806      4.540       174.8
+
+By Hour (UTC)
+HOUR_UTC           ATTEMPTED  ANSWERED    ASR  MEAN_PDD_S  P95_PDD_S  MEAN_DUR_S
+-----------------  ---------  --------  -----  ----------  ---------  ----------
+2026-12-08T10:00Z         10         8  80.0%       1.489      3.225       161.2
+2026-12-08T11:00Z         10         8  80.0%       1.819      3.795       183.8
+2026-12-08T12:00Z         10         7  70.0%       2.349      5.990       172.9
+2026-12-08T13:00Z         12        10  83.3%       1.671      3.577       180.0
+-----------------  ---------  --------  -----  ----------  ---------  ----------
+TOTAL                     42        33  78.6%       1.806      4.540       174.8
+```
+
+### 3. `voicekit serve`
+
+Starts a threaded stdlib HTTP server exposing `/healthz` (always `200`), `/readyz` (`503` until the first probe round completes, `200` afterward), and `/metrics` in Prometheus text exposition format, while probing configured trunks in a background thread every `--probe-interval` seconds.
+
+The Docker image ships `trunks.yaml.example` as its default `/app/trunks.yaml` so it starts with no arguments; mount your real `trunks.yaml` (gitignored, excluded from the build context) over `/app/trunks.yaml` at runtime.
+
+```text
+$ voicekit serve --config trunks.yaml.example --port 9199 &
+$ curl -s localhost:9199/healthz
+ok
+$ curl -s localhost:9199/readyz
+ready
+$ curl -s localhost:9199/metrics | head -30
+# HELP voicekit_trunk_up Trunk availability from last SIP OPTIONS probe.
+# TYPE voicekit_trunk_up gauge
+voicekit_trunk_up{trunk="asterisk-local"} 0
+# HELP voicekit_asr_ratio Answer-seizure ratio over the CDR window (0 if no calls).
+# TYPE voicekit_asr_ratio gauge
+voicekit_asr_ratio{trunk="asterisk-local"} 0
+# HELP voicekit_calls_attempted_total Total calls attempted per SIP trunk.
+# TYPE voicekit_calls_attempted_total counter
+voicekit_calls_attempted_total{trunk="asterisk-local"} 0
+# HELP voicekit_probe_errors_total Total SIP OPTIONS probe errors by trunk and reason.
+# TYPE voicekit_probe_errors_total counter
+voicekit_probe_errors_total{trunk="asterisk-local",reason="unreachable"} 1
+# HELP voicekit_pdd_seconds Post-dial delay distribution in seconds.
+# TYPE voicekit_pdd_seconds histogram
+# HELP voicekit_trunk_rtt_seconds SIP OPTIONS round-trip time in seconds.
+# TYPE voicekit_trunk_rtt_seconds histogram
+```
+
+## Metric contract
+
+Metric names are frozen to keep dashboards and alert rules stable across releases.
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `voicekit_trunk_up` | `gauge` | `trunk` | `1` if last SIP `OPTIONS` returned `2xx`, else `0` |
+| `voicekit_trunk_rtt_seconds` | `histogram` | `trunk` | SIP `OPTIONS` round-trip time (buckets `0.005` → `2` s) |
+| `voicekit_asr_ratio` | `gauge` | `trunk` | Answered / attempted ratio over CDR window (`0` if no calls) |
+| `voicekit_calls_attempted_total` | `counter` | `trunk` | Total calls attempted per trunk |
+| `voicekit_pdd_seconds` | `histogram` | `trunk` | Post-dial delay distribution (buckets `0.05` → `10` s) |
+| `voicekit_probe_errors_total` | `counter` | `trunk`, `reason` | Probe failures by fixed `reason` enum |
+
+## Design decisions
+
+- **Why stdlib SIP over UDP**: A full SIP stack (PJSIP, Sofia-SIP) pulls in native C build dependencies and complex dialog state machines that are unnecessary for stateless `OPTIONS` liveness checks. Hand-crafting the RFC 3261 `OPTIONS` datagram and parser on stdlib `socket` keeps the container under 150 MB, makes every wire byte inspectable during incident drills, and allows injecting a fake `transport` callable for deterministic, offline unit tests.
+- **Why no third-party metrics library**: Six well-defined metric families take ~150 lines of thread-safe stdlib Python to render in Prometheus text exposition format (0.0.4). Avoiding an external client avoids accidental default process/GC metric noise, keeps the dependency tree down to `pyyaml`, and makes the metric contract explicit in one module.
+- **Why a fixed `reason` enum**: Prometheus label cardinality must stay strictly bounded. Raw OS error strings or SIP reason phrases vary wildly across kernels and SBC vendors and can cause time-series explosions. Mapping every failure into the five-value `ProbeErrorReason` enum (`timeout`, `socket_error`, `bad_response`, `unreachable`, `config_error`) guarantees predictable cardinality and clean alert routing.
+
+## Not done yet
+
+- **SIP over TCP / TLS**: Only UDP transport is implemented in this first release; carrier interconnects requiring SIP-TLS and persistent TCP framing will follow in a later layer.
+- **Real trunk authentication**: `401`/`407` Digest challenge-response handling and credential management are not yet implemented.
+- **Kubernetes deployment**: Manifests, Helm/Kustomize overlays, ServiceMonitors, and chaos/fault-injection drills live in the separate voice-platform repository.

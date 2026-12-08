@@ -1,0 +1,8 @@
+SIP/2.0 403 Forbidden
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bKdeadbeef;rport
+From: <sip:voicekit@127.0.0.1>;tag=11223344
+To: <sip:sbc.example.net:5060>;tag=sbc-9911
+Call-ID: 99999999-aaaa-bbbb-cccc-ddddeeeeffff@127.0.0.1
+CSeq: 1 OPTIONS
+Content-Length: 0
+
