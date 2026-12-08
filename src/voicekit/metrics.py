@@ -66,7 +66,11 @@ class MetricsRegistry:
         """Update trunk liveness, RTT histogram, and probe error counter from a probe."""
         with self._lock:
             self._trunk_up[result.trunk] = 1 if result.ok else 0
-            if result.rtt_seconds is not None:
+            if (
+                result.rtt_seconds is not None
+                and result.status_code is not None
+                and 200 <= result.status_code <= 699
+            ):
                 series = self._trunk_rtt.get(result.trunk)
                 if series is None:
                     series = _HistogramSeries(RTT_BUCKETS)
@@ -104,16 +108,15 @@ class MetricsRegistry:
             series.observe(pdd_seconds)
 
     def record_cdr_records(self, records: Sequence[CdrRecord]) -> None:
-        """Ingest CDR records into ASR, calls attempted, and PDD metrics."""
+        """Ingest CDR records as a snapshot into ASR, calls attempted, and PDD metrics."""
         report = build_report(records)
         with self._lock:
             for trunk_name in list(self._asr_ratio):
                 self._asr_ratio[trunk_name] = 0.0
             for stat in report.by_trunk:
                 self._asr_ratio[stat.key] = stat.asr
-                self._calls_attempted[stat.key] = (
-                    self._calls_attempted.get(stat.key, 0) + stat.attempted
-                )
+                self._calls_attempted[stat.key] = stat.attempted
+                self._pdd_seconds.pop(stat.key, None)
             for rec in records:
                 if rec.pdd_seconds is not None:
                     series = self._pdd_seconds.get(rec.trunk)

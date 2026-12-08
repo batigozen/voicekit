@@ -28,7 +28,7 @@ _UNREACHABLE_ERRNOS = frozenset(
     }
 )
 
-Transport = Callable[[str, int, bytes, float], bytes]
+Transport = Callable[[str, int, Callable[[str, int], bytes], float], bytes]
 
 
 class ProbeErrorReason(StrEnum):
@@ -67,6 +67,12 @@ class ProbeResult:
     error_detail: str = ""
 
 
+def _validate_sip_host(host: str) -> None:
+    if "\r" in host or "\n" in host:
+        raise ValueError(f"SIP host must not contain CR or LF: {host!r}")
+    host.encode("ascii")
+
+
 def _format_sip_host(host: str) -> str:
     if ":" in host and not host.startswith("["):
         return f"[{host}]"
@@ -84,6 +90,8 @@ def build_options_request(
     from_tag: str | None = None,
 ) -> bytes:
     """Construct a minimal RFC 3261 SIP OPTIONS request over UDP."""
+    _validate_sip_host(host)
+    _validate_sip_host(local_host)
     target_host = _format_sip_host(host)
     src_host = _format_sip_host(local_host)
     via_branch = branch if branch is not None else f"z9hG4bK{secrets.token_hex(8)}"
@@ -148,17 +156,47 @@ def parse_sip_response(raw: bytes | str) -> SipResponse:
     )
 
 
-def udp_transport(host: str, port: int, payload: bytes, timeout: float) -> bytes:
-    """Send a UDP datagram to host:port and return the first reply datagram."""
-    addrinfos = socket.getaddrinfo(host, port, type=socket.SOCK_DGRAM)
+def udp_transport(
+    host: str,
+    port: int,
+    request_factory: Callable[[str, int], bytes],
+    timeout: float,
+) -> bytes:
+    """Send a UDP datagram to host:port and return the first final SIP reply."""
+    lookup_host = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    addrinfos = socket.getaddrinfo(lookup_host, port, type=socket.SOCK_DGRAM)
     if not addrinfos:
         raise socket.gaierror(f"no UDP address resolved for {host}:{port}")
     family, socktype, proto, _, sockaddr = addrinfos[0]
     with socket.socket(family, socktype, proto) as sock:
-        sock.settimeout(timeout)
+        sock.bind(("", 0))
         sock.connect(sockaddr)
+        sockname = sock.getsockname()
+        local_host, local_port = str(sockname[0]), int(sockname[1])
+        payload = request_factory(local_host, local_port)
+        deadline = time.monotonic() + timeout
+        sock.settimeout(timeout)
         sock.sendall(payload)
-        return sock.recv(65535)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timed out waiting for final SIP response")
+            sock.settimeout(remaining)
+            raw = sock.recv(65535)
+            try:
+                parsed = parse_sip_response(raw)
+            except BadSipResponseError:
+                return raw
+            if 100 <= parsed.status_code < 200:
+                logger.debug(
+                    "Ignoring provisional SIP %d %s from %s:%d",
+                    parsed.status_code,
+                    parsed.reason_phrase,
+                    host,
+                    port,
+                )
+                continue
+            return raw
 
 
 def classify_os_error(exc: OSError) -> ProbeErrorReason:
@@ -181,11 +219,35 @@ def probe_trunk(
 ) -> ProbeResult:
     """Send one SIP OPTIONS request to a trunk and return a structured ProbeResult."""
     send = udp_transport if transport is None else transport
-    request = build_options_request(trunk.host, trunk.port)
 
-    start = clock()
+    def _build_request(local_host: str, local_port: int) -> bytes:
+        return build_options_request(
+            trunk.host,
+            trunk.port,
+            local_host=local_host,
+            local_port=local_port,
+        )
+
     try:
-        raw_reply = send(trunk.host, trunk.port, request, timeout)
+        _validate_sip_host(trunk.host)
+        start = clock()
+        raw_reply = send(trunk.host, trunk.port, _build_request, timeout)
+    except (UnicodeEncodeError, ValueError, LookupError) as exc:
+        logger.warning(
+            "SIP probe config error for trunk=%s (%s:%d): %s",
+            trunk.name,
+            trunk.host,
+            trunk.port,
+            exc,
+        )
+        return ProbeResult(
+            trunk=trunk.name,
+            ok=False,
+            status_code=None,
+            rtt_seconds=None,
+            error_reason=ProbeErrorReason.CONFIG_ERROR,
+            error_detail=str(exc),
+        )
     except OSError as exc:
         reason = classify_os_error(exc)
         logger.warning(
@@ -220,9 +282,27 @@ def probe_trunk(
             trunk=trunk.name,
             ok=False,
             status_code=None,
-            rtt_seconds=rtt,
+            rtt_seconds=None,
             error_reason=ProbeErrorReason.BAD_RESPONSE,
             error_detail=str(exc),
+        )
+
+    if 100 <= response.status_code < 200:
+        detail = f"provisional response only: SIP {response.status_code} {response.reason_phrase}"
+        logger.warning(
+            "SIP probe received only provisional response from trunk=%s (%s:%d): %s",
+            trunk.name,
+            trunk.host,
+            trunk.port,
+            detail.strip(),
+        )
+        return ProbeResult(
+            trunk=trunk.name,
+            ok=False,
+            status_code=None,
+            rtt_seconds=None,
+            error_reason=ProbeErrorReason.TIMEOUT,
+            error_detail=detail.strip(),
         )
 
     if 200 <= response.status_code < 300:
@@ -252,7 +332,7 @@ def probe_trunk(
         ok=False,
         status_code=response.status_code,
         rtt_seconds=rtt,
-        error_reason=ProbeErrorReason.BAD_RESPONSE,
+        error_reason=None,
         error_detail=detail,
     )
 

@@ -157,7 +157,11 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         logger.error("%s", exc)
         return 2
 
-    return serve(config, cdr_path=cdr_path, cdr_window=cdr_window)
+    try:
+        return serve(config, cdr_path=cdr_path, cdr_window=cdr_window)
+    except OSError as exc:
+        logger.error("failed to start server on port %d: %s", config.http_port, exc)
+        return 2
 
 
 def main(argv: Sequence[str] | None = None) -> int:

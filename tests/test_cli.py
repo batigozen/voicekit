@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 
 import pytest
@@ -92,3 +93,56 @@ def test_cli_serve_missing_config_returns_exit_2(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "config_error" in captured.err
+
+
+def test_cli_probe_invalid_host_returns_exit_2_clean_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = tmp_path / "nonascii.yaml"
+    cfg.write_text("trunks:\n  - name: bad\n    host: bücher.example\n", encoding="utf-8")
+    assert cli.main(["probe", "--config", str(cfg)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err_lines = captured.err.strip().splitlines()
+    assert len(err_lines) == 1
+    assert "config_error: trunk 'bad' has invalid host 'bücher.example'" in err_lines[0]
+
+
+def test_cli_report_non_utf8_and_overflow_window_return_exit_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    bad_csv = tmp_path / "bad.csv"
+    bad_csv.write_bytes(b"call_id,trunk,started_at,answered_at,ended_at,destination\n\xff\n")
+    assert cli.main(["report", "--cdr", str(bad_csv)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert len(captured.err.strip().splitlines()) == 1
+
+    assert cli.main(["report", "--cdr", str(SAMPLE_CDR_PATH), "--window", "999999999999d"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err_lines = captured.err.strip().splitlines()
+    assert len(err_lines) == 1
+    assert "invalid window" in err_lines[0]
+
+
+def test_cli_serve_port_in_use_returns_exit_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = tmp_path / "trunks.yaml"
+    cfg.write_text("trunks:\n  - name: t1\n    host: 127.0.0.1\n", encoding="utf-8")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
+        blocker.bind(("0.0.0.0", 0))
+        blocker.listen(1)
+        busy_port = blocker.getsockname()[1]
+
+        assert cli.main(["serve", "--config", str(cfg), "--port", str(busy_port)]) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err_lines = captured.err.strip().splitlines()
+    assert len(err_lines) == 1
+    assert str(busy_port) in err_lines[0]

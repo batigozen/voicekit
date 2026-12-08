@@ -125,7 +125,10 @@ def parse_window(spec: str) -> timedelta:
     unit = match.group(2)
     if amount <= 0:
         raise ReportError(f"invalid window {spec!r}: duration must be greater than zero")
-    return timedelta(**{_WINDOW_UNITS[unit]: amount})
+    try:
+        return timedelta(**{_WINDOW_UNITS[unit]: amount})
+    except OverflowError as exc:
+        raise ReportError(f"invalid window {spec!r}: duration out of range") from exc
 
 
 def load_cdrs(path: str | Path) -> list[CdrRecord]:
@@ -196,7 +199,7 @@ def load_cdrs(path: str | Path) -> list[CdrRecord]:
                         destination=destination,
                     )
                 )
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
         raise ReportError(f"unable to read CDR file {csv_path}: {exc}") from exc
 
     return records
@@ -216,7 +219,10 @@ def filter_by_window(
     if window is None or not records:
         return list(records)
     ref = reference_time if reference_time is not None else max(r.started_at for r in records)
-    cutoff = ref - window
+    try:
+        cutoff = ref - window
+    except OverflowError:
+        return [r for r in records if r.started_at <= ref]
     return [r for r in records if cutoff <= r.started_at <= ref]
 
 

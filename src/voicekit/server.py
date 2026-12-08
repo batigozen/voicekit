@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+import time
+from collections.abc import Callable
 from datetime import timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,10 +34,10 @@ class VoicekitHTTPServer(ThreadingHTTPServer):
         self,
         server_address: tuple[str, int],
         registry: MetricsRegistry,
-        ready_event: threading.Event,
+        runner: ProbeRunner,
     ) -> None:
         self.registry = registry
-        self.ready_event = ready_event
+        self.runner = runner
         super().__init__(server_address, MetricsRequestHandler)
 
 
@@ -50,7 +52,7 @@ class MetricsRequestHandler(BaseHTTPRequestHandler):
             self._send_text(HTTPStatus.OK, "ok\n", PLAIN_TEXT_CONTENT_TYPE)
             return
         if path == "/readyz":
-            if self.server.ready_event.is_set():
+            if self.server.runner.is_ready():
                 self._send_text(HTTPStatus.OK, "ready\n", PLAIN_TEXT_CONTENT_TYPE)
             else:
                 self._send_text(
@@ -85,16 +87,29 @@ class ProbeRunner:
         self,
         config: AppConfig,
         registry: MetricsRegistry,
-        ready_event: threading.Event,
         *,
         transport: Transport | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._config = config
         self._registry = registry
-        self._ready_event = ready_event
         self._transport = transport
+        self._clock = clock
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self.last_round_finished: float | None = None
+
+    def is_ready(self) -> bool:
+        """Return True iff the prober thread is alive and completed a recent round."""
+        thread = self._thread
+        last = self.last_round_finished
+        if thread is None or not thread.is_alive() or last is None:
+            return False
+        max_age = max(
+            2.0 * self._config.probe_interval,
+            self._config.probe_interval + self._config.timeout,
+        )
+        return (self._clock() - last) <= max_age
 
     def run_once(self) -> None:
         """Execute one full probe round across all configured trunks."""
@@ -105,8 +120,9 @@ class ProbeRunner:
         )
         for result in results:
             self._registry.record_probe_result(result)
-        if not self._ready_event.is_set():
-            self._ready_event.set()
+        first = self.last_round_finished is None
+        self.last_round_finished = self._clock()
+        if first:
             logger.info("Initial SIP probe round complete; service is now ready")
 
     def _loop(self) -> None:
@@ -145,9 +161,8 @@ def create_server(
     if cdr_path is not None:
         records = filter_by_window(load_cdrs(cdr_path), cdr_window)
         registry.record_cdr_records(records)
-    ready_event = threading.Event()
-    server = VoicekitHTTPServer((host, config.http_port), registry, ready_event)
-    runner = ProbeRunner(config, registry, ready_event, transport=transport)
+    runner = ProbeRunner(config, registry, transport=transport)
+    server = VoicekitHTTPServer((host, config.http_port), registry, runner)
     return server, runner
 
 
@@ -172,9 +187,12 @@ def serve(
         logger.info("Received signal %d; shutting down", signum)
         threading.Thread(target=server.shutdown, daemon=True).start()
 
-    if threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGTERM, _handle_shutdown)
-        signal.signal(signal.SIGINT, _handle_shutdown)
+    is_main = threading.current_thread() is threading.main_thread()
+    prev_sigterm = None
+    prev_sigint = None
+    if is_main:
+        prev_sigterm = signal.signal(signal.SIGTERM, _handle_shutdown)
+        prev_sigint = signal.signal(signal.SIGINT, _handle_shutdown)
 
     logger.info(
         "Starting voicekit server on %s:%d (trunks=%d, interval=%.1fs)",
@@ -189,5 +207,10 @@ def serve(
     finally:
         runner.stop()
         server.server_close()
+        if is_main:
+            if prev_sigterm is not None:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            if prev_sigint is not None:
+                signal.signal(signal.SIGINT, prev_sigint)
         logger.info("voicekit server stopped")
     return 0

@@ -36,6 +36,8 @@ trunks:
     port: 5060
   - name: carrier-east
     host: sbc.example.net
+  - name: ipv6-peer
+    host: "[2001:db8::1]"
 timeout: 3.5
 """,
     )
@@ -43,6 +45,7 @@ timeout: 3.5
     assert cfg.trunks == (
         TrunkConfig(name="asterisk-local", host="127.0.0.1", port=5060),
         TrunkConfig(name="carrier-east", host="sbc.example.net", port=5060),
+        TrunkConfig(name="ipv6-peer", host="[2001:db8::1]", port=5060),
     )
     assert cfg.timeout == 3.5
     assert cfg.probe_interval == DEFAULT_PROBE_INTERVAL
@@ -148,3 +151,32 @@ def test_load_config_invalid_env_var_raises_config_error(tmp_path: Path) -> None
     )
     with pytest.raises(ConfigError, match=ENV_HTTP_PORT):
         load_config(cfg_path, env={ENV_HTTP_PORT: "not-a-port"})
+
+
+@pytest.mark.parametrize(
+    "bad_host",
+    [
+        "bücher.example",
+        "127.0.0.1\r\nX-Injected: yes",
+        "127.0.0.1\n",
+        "127.0.0.1 extra",
+        " 127.0.0.1 ",
+        "sbc.example.net/path",
+        "user@sbc.example.net",
+        "sbc.example.net;transport=tcp",
+        "::1",
+        "-bad.example",
+        "bad.example.",
+    ],
+)
+def test_load_config_rejects_invalid_trunk_hosts(tmp_path: Path, bad_host: str) -> None:
+    escaped = (
+        bad_host.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "\\r").replace("\n", "\\n")
+    )
+    cfg_path = _write_yaml(
+        tmp_path,
+        f'trunks:\n  - name: bad-trunk\n    host: "{escaped}"\n',
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_config(cfg_path, env={})
+    assert str(exc_info.value) == f"config_error: trunk 'bad-trunk' has invalid host {bad_host!r}"

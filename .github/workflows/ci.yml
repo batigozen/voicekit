@@ -27,4 +27,4 @@ jobs:
           ruff format --check .
 
       - name: Run tests with coverage
-        run: pytest --cov --cov-report=term-missing
+        run: pytest --cov --cov-fail-under=85 --cov-report=term-missing

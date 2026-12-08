@@ -24,6 +24,6 @@ USER 10001:10001
 EXPOSE 9100
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import os, urllib.request; port = os.environ.get('VOICEKIT_HTTP_PORT', '9100'); urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=2)"
+    CMD python -c "import os, urllib.request; port = os.environ.get('VOICEKIT_HTTP_PORT', '9100'); urllib.request.urlopen(f'http://127.0.0.1:{port}/readyz', timeout=2)"
 
 CMD ["voicekit", "serve"]

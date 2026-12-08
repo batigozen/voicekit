@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,9 @@ ENV_TRUNKS_FILE = "VOICEKIT_TRUNKS_FILE"
 ENV_PROBE_TIMEOUT = "VOICEKIT_PROBE_TIMEOUT"
 ENV_PROBE_INTERVAL = "VOICEKIT_PROBE_INTERVAL"
 ENV_HTTP_PORT = "VOICEKIT_HTTP_PORT"
+
+_HOST_DNS_OR_IPV4_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\Z")
+_HOST_IPV6_RE = re.compile(r"^\[[0-9A-Fa-f:.]+\]\Z")
 
 
 class ConfigError(Exception):
@@ -76,6 +80,14 @@ def _parse_port(value: Any, *, field_name: str) -> int:
     return parsed
 
 
+def _validate_host(value: Any, *, trunk_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"config_error: trunk {trunk_name!r} missing non-empty 'host'")
+    if not (_HOST_DNS_OR_IPV4_RE.fullmatch(value) or _HOST_IPV6_RE.fullmatch(value)):
+        raise ConfigError(f"config_error: trunk '{trunk_name}' has invalid host {value!r}")
+    return value
+
+
 def _parse_trunks(raw_trunks: Any) -> tuple[TrunkConfig, ...]:
     if not isinstance(raw_trunks, list) or not raw_trunks:
         raise ConfigError("config_error: 'trunks' must be a non-empty list")
@@ -94,10 +106,7 @@ def _parse_trunks(raw_trunks: Any) -> tuple[TrunkConfig, ...]:
             raise ConfigError(f"config_error: duplicate trunk name {name!r}")
         seen_names.add(name)
 
-        raw_host = entry.get("host")
-        if not isinstance(raw_host, str) or not raw_host.strip():
-            raise ConfigError(f"config_error: trunk {name!r} missing non-empty 'host'")
-        host = raw_host.strip()
+        host = _validate_host(entry.get("host"), trunk_name=name)
 
         raw_port = entry.get("port", 5060)
         port = _parse_port(raw_port, field_name=f"trunk {name!r} port")
@@ -135,7 +144,7 @@ def load_config(
 
     try:
         raw_text = resolved_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"config_error: unable to read {resolved_path}: {exc}") from exc
 
     try:

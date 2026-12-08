@@ -33,7 +33,7 @@ def test_parse_window_valid_and_invalid() -> None:
     assert parse_window("4h") == timedelta(hours=4)
     assert parse_window("2d") == timedelta(days=2)
 
-    for bad in ("0m", "-5m", "15x", "abc", ""):
+    for bad in ("0m", "-5m", "15x", "abc", "", "999999999999d"):
         with pytest.raises(ReportError):
             parse_window(bad)
 
@@ -175,6 +175,23 @@ def test_load_cdrs_malformed_reports_row_number(
 def test_load_cdrs_missing_file_raises_report_error(tmp_path: Path) -> None:
     with pytest.raises(ReportError, match="not found"):
         load_cdrs(tmp_path / "does-not-exist.csv")
+
+
+def test_load_cdrs_non_utf8_and_csv_error_raise_report_error(tmp_path: Path) -> None:
+    non_utf8 = tmp_path / "binary.csv"
+    non_utf8.write_bytes(b"call_id,trunk,started_at,answered_at,ended_at,destination\n\xff\xfe\n")
+    with pytest.raises(ReportError, match="unable to read CDR file"):
+        load_cdrs(non_utf8)
+
+    oversized = tmp_path / "oversized.csv"
+    oversized.write_text(
+        "call_id,trunk,started_at,answered_at,ended_at,destination\n"
+        + ("a" * 200_000)
+        + ",t1,2026-12-08T10:00:00Z,,2026-12-08T10:01:00Z,+1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ReportError, match="unable to read CDR file"):
+        load_cdrs(oversized)
 
 
 def test_sample_cdrs_file_is_valid_and_multi_trunk_multi_hour() -> None:
