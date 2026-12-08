@@ -14,15 +14,19 @@ contract and will not change without a major version.
 - Dependabot for pip, Docker and GitHub Actions, so the base image (and therefore the Trivy gate)
   stays current.
 
+### Changed
+
+- Only `main` and `v*` tags publish and sign an image; a pull request builds the image locally and
+  scans that, so reviewing a change never creates a GHCR version (and Dependabot branches do not
+  spray images into the registry).
+- The base image is pinned by digest; Dependabot proposes digest bumps rather than Python version
+  jumps.
+
 ### Fixed
 
 - The image now upgrades its Debian packages at build time: the first pipeline run failed the Trivy
   gate on real, fixable CVEs in the `python:3.12-slim` base (OpenSSL 3.5.9, libzstd1).
-
-### Changed
-
-- The standalone `CI` workflow is folded into `pipeline`; tests still run on every pull request, while
-  build/scan/sign only run on real pushes (a PR does not publish an image).
+- The standalone `CI` workflow is folded into `pipeline`.
 
 ## [0.1.0] - 2026-12-08
 
