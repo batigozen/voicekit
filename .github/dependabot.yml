@@ -6,12 +6,16 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
 
-  # Keeps the base image current so the Trivy gate stays meaningful.
+  # Keeps the base image current so the Trivy gate stays meaningful. The Python version
+  # itself is a deliberate choice (the project targets 3.12), so only digest bumps apply.
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: daily
     open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: /
