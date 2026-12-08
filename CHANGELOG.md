@@ -27,6 +27,8 @@ contract and will not change without a major version.
 - The image now upgrades its Debian packages at build time: the first pipeline run failed the Trivy
   gate on real, fixable CVEs in the `python:3.12-slim` base (OpenSSL 3.5.9, libzstd1).
 - The standalone `CI` workflow is folded into `pipeline`.
+- Build and scan are one job: a second runner cannot see the first runner's docker daemon, so a
+  pull request's locally-built image has to be scanned where it was built.
 
 ## [0.1.0] - 2026-12-08
 

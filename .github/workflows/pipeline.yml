@@ -46,12 +46,12 @@ jobs:
       - name: Test with coverage gate
         run: pytest --cov --cov-report=term-missing --cov-fail-under=85
 
-  # --------------------------------------------------------------- 2. build
-  # Build once. On main and tags the image is published and addressed by digest
-  # afterwards, never rebuilt. On a pull request it is only built locally, so a
-  # review never publishes (or signs) an artifact.
+  # -------------------------------------------------- 2. build + 3. scan
+  # Build and scan live in one job on purpose: a pull request builds the image
+  # locally and must scan those exact bytes, and a second runner cannot see the
+  # first runner's docker daemon. main and tags publish; PRs never do.
   build:
-    name: build
+    name: build-and-scan
     needs: test
     runs-on: ubuntu-latest
     permissions:
@@ -93,34 +93,10 @@ jobs:
           provenance: true
           sbom: true
 
-  # ---------------------------------------------------------------- 3. scan
-  # Fails on a fixable HIGH or CRITICAL finding, and leaves a CycloneDX SBOM
-  # behind as an artifact. Scans the exact bytes that were built.
-  scan:
-    name: scan
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Log in to GHCR (private package read)
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Generate SBOM (CycloneDX)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ github.event_name == 'pull_request' && format('voicekit:pr-{0}', github.sha) || format('ghcr.io/{0}@{1}', github.repository, needs.build.outputs.digest) }}
+          image-ref: ${{ github.event_name == 'pull_request' && format('voicekit:pr-{0}', github.sha) || format('ghcr.io/{0}@{1}', github.repository, steps.build.outputs.digest) }}
           format: cyclonedx
           output: sbom.cdx.json
           scanners: vuln
@@ -136,7 +112,7 @@ jobs:
       - name: Vulnerability scan (gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ github.event_name == 'pull_request' && format('voicekit:pr-{0}', github.sha) || format('ghcr.io/{0}@{1}', github.repository, needs.build.outputs.digest) }}
+          image-ref: ${{ github.event_name == 'pull_request' && format('voicekit:pr-{0}', github.sha) || format('ghcr.io/{0}@{1}', github.repository, steps.build.outputs.digest) }}
           format: table
           severity: HIGH,CRITICAL
           ignore-unfixed: true
@@ -147,7 +123,7 @@ jobs:
   # is no long-lived signing key to leak. Never runs on a pull request.
   sign:
     name: sign
-    needs: [build, scan]
+    needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
