@@ -4,6 +4,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# The official slim image often lags security uploads in its Debian base; the Trivy
+# gate fails on fixable HIGH/CRITICAL findings, so pull the patched packages at build
+# time instead of shipping a known-vulnerable OpenSSL. Dependabot keeps the tag fresh.
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --gid 10001 voicekit \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin voicekit
 
