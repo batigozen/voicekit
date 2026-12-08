@@ -84,6 +84,9 @@ jobs:
           context: .
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
+          # The lab cluster is arm64 (Ampere A1) and laptops are amd64: publish both.
+          # A PR loads into the local daemon, which requires a single platform.
+          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           tags: ${{ github.event_name == 'pull_request' && format('voicekit:pr-{0}', github.sha) || format('ghcr.io/{0}:{1}', github.repository, github.sha) }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
