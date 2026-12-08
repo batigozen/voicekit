@@ -83,6 +83,22 @@ voicekit_probe_errors_total{trunk="asterisk-local",reason="unreachable"} 1
 # TYPE voicekit_trunk_rtt_seconds histogram
 ```
 
+## Pipeline
+
+One workflow, `.github/workflows/pipeline.yml`, four jobs:
+
+1. **test** — every pull request and push: ruff, `pytest` with an 85% coverage gate.
+2. **build** — pushes only: one image, `ghcr.io/batigozen/voicekit:<commit sha>`, with GHA layer cache.
+   The SHA tag is immutable, so nothing downstream can silently get a different image.
+3. **scan** — Trivy against the pushed *digest*, failing on fixable HIGH/CRITICAL, plus a CycloneDX
+   SBOM kept as a build artifact.
+4. **sign** — keyless cosign through the workflow's OIDC identity (no long-lived key), verified with
+   `cosign verify` in the same run.
+
+Every third-party action is pinned to a commit SHA; each job asks for the minimum `permissions:` it
+needs. The promote step (rewriting the tag in the platform-config repo and opening a PR) lands with
+the GitOps layer, because it needs that repository to exist first.
+
 ## Metric contract
 
 Metric names are frozen to keep dashboards and alert rules stable across releases.

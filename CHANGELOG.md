@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to `voicekit`. The metric names and CLI exit codes are part of the public
+contract and will not change without a major version.
+
+## [Unreleased]
+
+### Added
+
+- `pipeline` workflow: `test` (ruff + pytest with an 85% coverage gate), `build` (one image pushed to
+  GHCR tagged with the commit SHA), `scan` (Trivy gate on fixable HIGH/CRITICAL, CycloneDX SBOM as an
+  artifact) and `sign` (keyless cosign via the workflow's OIDC identity, verified in the same run).
+- Every third-party action is pinned to a commit SHA.
+
+### Changed
+
+- The standalone `CI` workflow is folded into `pipeline`; tests still run on every pull request, while
+  build/scan/sign only run on real pushes (a PR does not publish an image).
+
+## [0.1.0] - 2026-12-08
+
+### Added
+
+- `voicekit probe` — RFC 3261 `OPTIONS` over UDP on stdlib sockets; 1xx replies are skipped until a
+  final response or the deadline; a valid 3xx–6xx answer means "reachable but unhealthy" rather than a
+  probe error; the request advertises the real bound source address.
+- `voicekit report` — per-trunk and UTC-hourly ASR, mean/p95 PDD and mean talk duration from a CDR CSV;
+  malformed input exits 2 with one line naming the row.
+- `voicekit serve` — `/healthz`, `/readyz` (tracks the prober thread and its last completed round) and
+  `/metrics` with the six frozen metric families.
+- Trunk host validation (ASCII hostname / IPv4 / bracketed IPv6) so a bad config is a clean exit 2, not
+  a traceback.
+- Dockerfile (`python:3.12-slim`, uid 10001, HEALTHCHECK on `/readyz`) and a test suite of 92 tests at
+  93.5% coverage that never touches the network.
+
+### Fixed
+
+- Review findings: uncaught `UnicodeEncodeError` on non-ASCII hosts, provisional responses counted as
+  failures, `bad_response` masking real 403/503 rejections, one-way-latched readiness, CDR metrics
+  double-counted on re-ingest, RTT histogram polluted by failed probes.
