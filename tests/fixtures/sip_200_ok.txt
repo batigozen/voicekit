@@ -1,0 +1,12 @@
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK9a8b7c6d;received=127.0.0.1;rport=51234
+From: <sip:voicekit@127.0.0.1>;tag=a1b2c3d4
+To: <sip:127.0.0.1:5060>;tag=as7f8e9d0c
+Call-ID: 12345678-1234-5678-1234-567812345678@127.0.0.1
+CSeq: 1 OPTIONS
+Server: Asterisk PBX 20.7.0
+Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, REFER, SUBSCRIBE, NOTIFY, INFO, PUBLISH, MESSAGE
+Supported: replaces, timer
+Accept: application/sdp
+Content-Length: 0
+
