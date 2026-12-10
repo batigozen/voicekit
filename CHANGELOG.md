@@ -7,6 +7,14 @@ contract and will not change without a major version.
 
 ### Added
 
+- `promote` pipeline job, `v*` tags only, and only after `build` and `sign` succeed: it rewrites the
+  voicekit pin in `voice-platform-config/overlays/dev/kustomization.yaml` and opens a PR there, so a
+  release becomes a reviewable one-line diff instead of a hand edit. The pin carries `newTag` for humans
+  and `digest` for Argo (kustomize renders `repo:tag@sha256:…`), and re-running the same tag is a no-op.
+- `voicekit.promote` — the surgical overlay rewriter behind that job: it touches only the
+  `images:` block for the named image, keeps comments and sibling pins, preserves CRLF, re-parses what
+  it wrote and refuses to move a tag while an old digest stays behind. 24 tests, `--dry-run` prints the
+  diff.
 - `pipeline` workflow: `test` (ruff + pytest with an 85% coverage gate), `build` (one image pushed to
   GHCR tagged with the commit SHA), `scan` (Trivy gate on fixable HIGH/CRITICAL, CycloneDX SBOM as an
   artifact) and `sign` (keyless cosign via the workflow's OIDC identity, verified in the same run).

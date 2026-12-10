@@ -85,7 +85,7 @@ voicekit_probe_errors_total{trunk="asterisk-local",reason="unreachable"} 1
 
 ## Pipeline
 
-One workflow, `.github/workflows/pipeline.yml`, four jobs:
+One workflow, `.github/workflows/pipeline.yml`, five jobs:
 
 1. **test** — every pull request and push: ruff, `pytest` with an 85% coverage gate.
 2. **build** — pushes only: one image, `ghcr.io/batigozen/voicekit:<commit sha>`, with GHA layer cache.
@@ -94,10 +94,24 @@ One workflow, `.github/workflows/pipeline.yml`, four jobs:
    SBOM kept as a build artifact.
 4. **sign** — keyless cosign through the workflow's OIDC identity (no long-lived key), verified with
    `cosign verify` in the same run.
+5. **promote** — `v*` tags only, and only after `build` and `sign` succeed: rewrites the voicekit pin in
+   `voice-platform-config/overlays/dev/kustomization.yaml` and opens a PR there. Merging that PR is the
+   deploy, because Argo CD syncs the overlay from `main`.
 
 Every third-party action is pinned to a commit SHA; each job asks for the minimum `permissions:` it
-needs. The promote step (rewriting the tag in the platform-config repo and opening a PR) lands with
-the GitOps layer, because it needs that repository to exist first.
+needs. The promote job is the only one that needs a credential beyond `GITHUB_TOKEN`, because a
+workflow's own token can only write to its own repository:
+
+- Create a **fine-grained PAT** scoped to `batigozen/voice-platform-config` with `Contents: write` and
+  `Pull requests: write`, nothing else.
+- Store it in this repository as the secret `PROMOTE_TOKEN`
+  (`Settings → Secrets and variables → Actions → New repository secret`).
+- Then `git tag v0.2.0 && git push origin v0.2.0`. A missing secret fails the job in its first step with
+  that instruction rather than a bare "Input required" from the checkout action.
+
+The pin written to the overlay carries both `newTag` (readable) and `digest` (authoritative): kustomize
+renders `ghcr.io/batigozen/voicekit:v0.2.0@sha256:…`, so a retagged image cannot change what the
+cluster runs. `python -m voicekit.promote --dry-run` shows the diff without writing it.
 
 ## Metric contract
 
@@ -122,4 +136,7 @@ Metric names are frozen to keep dashboards and alert rules stable across release
 
 - **SIP over TCP / TLS**: Only UDP transport is implemented in this first release; carrier interconnects requiring SIP-TLS and persistent TCP framing will follow in a later layer.
 - **Real trunk authentication**: `401`/`407` Digest challenge-response handling and credential management are not yet implemented.
-- **Kubernetes deployment**: Manifests, Helm/Kustomize overlays, ServiceMonitors, and chaos/fault-injection drills live in the separate voice-platform repository.
+- **Kubernetes deployment**: manifests, Kustomize overlays, ServiceMonitors and the Argo CD Application
+  live in the separate `voice-platform-config` repository; this repo only ships the image.
+- **Chaos drills and the SIP attack lab**: layers 5 and 6 of the build plan — postmortems, fail2ban,
+  toll-fraud scoring — do not exist yet, on either side.
