@@ -165,17 +165,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # Two tags released minutes apart would rewrite the same line; serialise them.
+    concurrency:
+      group: promote-${{ github.repository }}
+      cancel-in-progress: false
     env:
-      # Fine-grained PAT with Contents: write and Pull requests: write on the
-      # config repo only. GITHUB_TOKEN cannot write to another repository.
-      PROMOTE_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
       CONFIG_REPO: batigozen/voice-platform-config
-      IMAGE: ghcr.io/batigozen/voicekit
+      IMAGE: ghcr.io/${{ github.repository }}
       DIGEST: ${{ needs.build.outputs.digest }}
     steps:
       # Fail loudly and early, with the fix in the message, instead of letting
       # the checkout step die with "Input required and not supplied: token".
+      # The token is scoped to this step: the steps that execute repository code
+      # (pip install, promote) have no business holding a cross-repo write PAT.
       - name: Require the promote token
+        env:
+          PROMOTE_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
         run: |
           if [ -z "$PROMOTE_TOKEN" ]; then
             echo "::error::PROMOTE_TOKEN is not set. Add a fine-grained PAT with Contents: write and Pull requests: write on $CONFIG_REPO as a repository secret."
@@ -204,6 +209,9 @@ jobs:
           repository: batigozen/voice-platform-config
           token: ${{ secrets.PROMOTE_TOKEN }}
           path: config
+          # Deliberate: the PAT in this checkout's git config is what lets the PR
+          # step push the branch. It never reaches the voicekit working tree.
+          persist-credentials: true
 
       # Writes only the voicekit block: newTag for humans, digest for Argo.
       # Exits 0 with changed=false when the overlay already carries this pin.
@@ -223,9 +231,15 @@ jobs:
           GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
         run: |
           set -euo pipefail
-          branch="promote/voicekit-${GITHUB_REF_NAME//\//-}"
-          if gh pr list --repo "$CONFIG_REPO" --head "$branch" --state open --json number --jq '.[].number' | grep -q .; then
-            echo "A promote PR for $branch is already open; leaving it alone."
+          # The digest suffix makes the branch name unique per (tag, image bytes):
+          # a re-run is a no-op, while a tag moved to a new commit gets its own PR
+          # instead of silently reusing one that pins the old digest.
+          branch="promote/voicekit-${GITHUB_REF_NAME//\//-}-${DIGEST:7:8}"
+
+          open=$(gh pr list --repo "$CONFIG_REPO" --head "$branch" --state open --json number --jq 'length') || {
+            echo "::error::cannot query open PRs on $CONFIG_REPO"; exit 1; }
+          if [ "$open" != "0" ]; then
+            echo "A promote PR for $branch is already open; nothing to do."
             exit 0
           fi
 
@@ -235,12 +249,21 @@ jobs:
           git add overlays/dev/kustomization.yaml
           git commit -m "chore(voicekit): promote ${GITHUB_REF_NAME} to dev"
 
-          # A re-run must not need a force-push: if the branch already exists
-          # from an earlier attempt, open a second, clearly labelled one.
-          if ! git push -u origin "$branch"; then
-            branch="${branch}-r${GITHUB_RUN_ATTEMPT}"
-            git checkout -b "$branch"
-            git push -u origin "$branch"
+          if ! git push -u origin "$branch" 2>/tmp/push.log; then
+            # Only an existing branch is recoverable. Auth or network failures must
+            # surface as themselves, not as a renamed second branch.
+            if git fetch --quiet origin "$branch" 2>/dev/null; then
+              if git diff --quiet FETCH_HEAD -- overlays/dev/kustomization.yaml; then
+                echo "Branch $branch already carries this exact pin; opening the PR against it."
+                git checkout -B "$branch" FETCH_HEAD
+              else
+                echo "::error::$branch exists and pins something else — resolve by hand."
+                exit 1
+              fi
+            else
+              cat /tmp/push.log
+              exit 1
+            fi
           fi
 
           {

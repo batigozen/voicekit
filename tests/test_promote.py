@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from voicekit import promote
 
@@ -195,3 +196,115 @@ def test_cli_unknown_image_exits_2(tmp_path: Path) -> None:
     code = promote.main(["--kustomization", str(overlay), "--image", "ghcr.io/x/y", "--tag", "v1"])
 
     assert code == 2
+
+
+# ---------------------------------------------------------------- review findings
+def test_refuses_to_move_a_tag_while_keeping_an_old_digest() -> None:
+    """A digest left behind while newTag moves renders repo:newtag@olddigest."""
+    pinned, _ = promote.set_image_pin(OVERLAY, IMAGE, "v0.1.0", DIGEST)
+
+    with pytest.raises(promote.PromoteError, match="already pins a digest"):
+        promote.set_image_pin(pinned, IMAGE, "v0.2.0")
+
+
+def test_inserts_cleanly_when_the_block_is_the_last_line_without_newline() -> None:
+    text = (
+        "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+        "kind: Kustomization\n"
+        "images:\n"
+        f"  - name: {IMAGE}\n"
+        "    newTag: old"
+    )
+
+    updated, changed = promote.set_image_pin(text, IMAGE, "v0.2.0", DIGEST)
+
+    assert changed is True
+    parsed = yaml.safe_load(updated)
+    assert parsed["images"] == [{"name": IMAGE, "newTag": "v0.2.0", "digest": DIGEST}]
+
+
+def test_inserted_key_is_not_swallowed_by_a_trailing_comment() -> None:
+    text = f"images:\n  - name: {IMAGE}\n    newTag: old  # hand-pinned"
+
+    updated, _ = promote.set_image_pin(text, IMAGE, "v0.2.0", DIGEST)
+
+    assert yaml.safe_load(updated)["images"] == [
+        {"name": IMAGE, "newTag": "v0.2.0", "digest": DIGEST}
+    ]
+    assert "# hand-pinned" in updated
+
+
+def test_finds_an_image_whose_name_line_carries_a_comment() -> None:
+    text = OVERLAY.replace(
+        f"  - name: {IMAGE}\n", f"  - name: {IMAGE}  # the app\n"
+    )  # fmt: skip
+
+    updated, changed = promote.set_image_pin(text, IMAGE, "v0.2.0", DIGEST)
+
+    assert changed is True
+    assert "  - name: ghcr.io/batigozen/voicekit  # the app\n" in updated
+    assert "newTag: v0.2.0" in updated
+
+
+def test_matches_only_inside_the_images_section() -> None:
+    """`replicas:` also contains `- name: voicekit`; that must not be the target."""
+    with pytest.raises(promote.PromoteError, match="not found under 'images:'"):
+        promote.set_image_pin(OVERLAY, "voicekit", "v0.2.0")
+
+
+def test_rejects_a_tag_that_is_not_a_safe_scalar() -> None:
+    for bad in ("v1\n", "bad tag", "-v1", "#v1", "v1: latest"):
+        with pytest.raises(promote.PromoteError, match="not a safe image tag"):
+            promote.set_image_pin(OVERLAY, IMAGE, bad)
+
+
+def test_rejects_a_truncated_digest() -> None:
+    with pytest.raises(promote.PromoteError, match="64 hex"):
+        promote.set_image_pin(OVERLAY, IMAGE, "v0.2.0", "sha256:abc")
+
+
+def test_cli_preserves_crlf_endings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    overlay = tmp_path / "kustomization.yaml"
+    overlay.write_bytes(OVERLAY.replace("\n", "\r\n").encode("utf-8"))
+    output = tmp_path / "github_output"
+    output.touch()
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+
+    assert (
+        promote.main(["--kustomization", str(overlay), "--tag", "v0.2.0", "--digest", DIGEST]) == 0
+    )
+
+    raw = overlay.read_bytes().decode("utf-8")
+    assert "\r\n" in raw
+    assert raw.replace("\r\n", "").count("\n") == 0
+
+
+def test_cli_refuses_a_pin_change_that_cannot_be_verified(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The written document is re-parsed; a file we cannot read back is exit 2."""
+    overlay = tmp_path / "kustomization.yaml"
+    overlay.write_text("not: [a, kustomization\n", encoding="utf-8")
+
+    code = promote.main(["--kustomization", str(overlay), "--tag", "v0.2.0"])
+
+    assert code == 2
+    assert overlay.read_text(encoding="utf-8") == "not: [a, kustomization\n"
+
+
+def test_verify_catches_a_document_that_lost_its_pin() -> None:
+    document = yaml.safe_dump(
+        {"images": [{"name": "ghcr.io/other", "newTag": "v1"}]}, sort_keys=True
+    )
+
+    with pytest.raises(promote.PromoteError, match="vanished"):
+        promote._verify(document, IMAGE, "v1", None)
+
+    with pytest.raises(promote.PromoteError, match="expected 'v1'"):
+        promote._verify(
+            yaml.safe_dump({"images": [{"name": IMAGE, "newTag": "v0"}]}), IMAGE, "v1", None
+        )
