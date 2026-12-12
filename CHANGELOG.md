@@ -5,6 +5,12 @@ contract and will not change without a major version.
 
 ## [Unreleased]
 
+### Added
+
+- `docs/incidents/` — Layer 5 drill 1 (hard-kill the only replica: 18 s to ready, no alert
+  fired and none should have) and drill 5 (config drift: reverted by Argo in 16 s, plus what
+  self-heal does *not* cover). Written from the timestamps, not from memory.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
