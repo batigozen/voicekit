@@ -5,6 +5,8 @@ contract and will not change without a major version.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Added
 
 - `promote` pipeline job, `v*` tags only, and only after `build` and `sign` succeed: it rewrites the
