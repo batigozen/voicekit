@@ -7,7 +7,10 @@ contract and will not change without a major version.
 
 ### Added
 
-- `docs/incidents/` — Layer 5 drill 1 (hard-kill the only replica: 18 s to ready, no alert
+- `docs/incidents/` — four of the six Layer 5 drills now: 1 (hard kill), 4 (a release that is
+  Ready but cannot reach the trunk — hook failed, alert fired, and Argo's retry policy turned two
+  minutes of detection into thirteen of restore), 5 (config drift) and 6 (the peer disappears).
+  Drill 1 (hard-kill the only replica: 18 s to ready, no alert
   fired and none should have) and drill 5 (config drift: reverted by Argo in 16 s, plus what
   self-heal does *not* cover). Written from the timestamps, not from memory.
 
