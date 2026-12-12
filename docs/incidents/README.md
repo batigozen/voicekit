@@ -19,10 +19,14 @@ Measurement notes, so the numbers can be read honestly:
 | 1 | Hard-kill the only replica | **done** — 18 s, no alert | [01-pod-kill.md](01-pod-kill.md) |
 | 2 | Memory limit below the working set | pending | — |
 | 3 | Node drain | pending | — |
-| 4 | Bad rollout, `readyz` never passes | pending | — |
+| 4 | Release that is Ready but cannot reach the trunk | **done** — hook failed, alert fired, 13 min to restore | [04-bad-rollout.md](04-bad-rollout.md) |
 | 5 | Config drift vs Argo self-heal | **done** — 16 s, no human | [05-config-drift.md](05-config-drift.md) |
-| 6 | Dependency failure (peer down) | pending | — |
+| 6 | Dependency failure (peer down) | **done** — alert in 1 min 54 s | [06-dependency-failure.md](06-dependency-failure.md) |
 
-Drills 2, 3, 4 and 6 each need a change they do not have yet: a memory limit worth starving, a
-second node (or an honest single-node admission), the PostSync probe that classifies a bad
-rollout, and a peer that can be stopped without taking the exporter with it.
+Drills 2 and 3 remain: a memory limit worth starving (the current 128Mi is above the working
+set, so it needs a deliberate squeeze), and a node drain on a cluster that has exactly one node —
+which is a drill about admission, not about failover.
+
+Drill 4 also produced two fixes worth doing: `retry.limit: 5` turned a two-minute detection into
+a thirteen-minute restore, and nothing alerts on Argo's own sync status, so a wedged application
+is invisible until someone looks.
