@@ -97,3 +97,37 @@ build plan draws ("the Asterisk trunk is a local test peer, not a real one").
 - Kamailio metrics via `xhttp_prom` → ServiceMonitor → an alert on sustained blocks.
 - The toll-fraud piece from the plan: a scorer over CDR rows that flags a trunk whose
   premium-prefix share jumps, replayed from a synthetic 02:00 incident.
+
+## Addendum — the defence took out the monitoring (same day)
+
+Two hours after the fix above, `voicekit_trunk_up{trunk="sip-peer"}` went to 0 and stayed there.
+The peer was healthy; the prober had 142 consecutive `reason=timeout` errors. The peer's log had
+the answer:
+
+```
+WARNING: <script>: pike-block src=10.42.0.77:49954 method=OPTIONS ua=[<null>]
+```
+
+`10.42.0.77` is the voicekit pod. **The rate limit blocked the health check at a rate of one
+request every thirty seconds** against a limit of sixteen per second. pike's IP tree is a
+probabilistic structure with shared nodes, so a 200 pps flood from one pod (`10.42.0.87`) can
+poison a neighbouring address' counter — and even without the collision, the design was wrong.
+
+**The real mistake was not pike's tree.** A defence that rate-limits its own health probes
+removes the signal that would report the problem, and the resulting `VoicekitTrunkDown` alert was
+therefore *true and useless at the same time*: it described a fault the peer had created itself.
+The alert worked; the system lied to it.
+
+**Fix:** `OPTIONS` is answered before the limiter — one stateless reply, the cheapest request the
+peer serves — and `INVITE`/`REGISTER` stay behind pike. Verified together, which is the part that
+matters:
+
+| Check | Result |
+| --- | --- |
+| 400-packet INVITE flood at 200 pps | 399 sent, **41 answered**, 358 blocked |
+| Monitoring during that flood | `voicekit_trunk_up 1`, probes 1.8 ms |
+| Monitoring before the fix | `voicekit_trunk_up 0`, 142 timeouts |
+
+**Lesson for the write-up:** when adding throttling, test the monitoring path *while* attacking,
+not just before and after. Two green measurements either side of a red one is how this survived
+an hour of review.
