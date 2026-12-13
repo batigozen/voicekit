@@ -121,6 +121,32 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+      # An image that builds is not an image that runs. Start it, wait for /healthz,
+      # and read one line of /metrics — if the process cannot come up, this job fails
+      # and `promote` (which needs build) never opens a pin PR. This is the smoke test
+      # the build plan asked for: a broken release stops here, not in a cluster.
+      # /healthz is the right endpoint: it is 200 as soon as the HTTP server is up,
+      # while /readyz stays 503 until the first probe round has completed.
+      - name: Smoke test (container starts and serves /healthz)
+        run: |
+          set -euo pipefail
+          IMAGE="${{ github.event_name == 'pull_request' && format('voicekit:pr-{0}', github.sha) || format('ghcr.io/{0}@{1}', github.repository, steps.build.outputs.digest) }}"
+          docker run -d --name smoke -p 19100:9100 "$IMAGE"
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19100/healthz > /dev/null; then
+              echo "healthz answered after ${i}s"
+              curl -fsS http://127.0.0.1:19100/metrics | grep -m 1 '^voicekit_trunk_up' || true
+              docker rm -f smoke > /dev/null
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "container did not answer /healthz within 30s" >&2
+          docker logs smoke || true
+          docker rm -f smoke > /dev/null || true
+          exit 1
+
+
   # ---------------------------------------------------------------- 4. sign
   # Keyless: the signature is bound to this workflow's OIDC identity, so there
   # is no long-lived signing key to leak. Never runs on a pull request.

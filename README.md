@@ -1,5 +1,10 @@
 # voicekit
 
+[![pipeline](https://github.com/batigozen/voicekit/actions/workflows/pipeline.yml/badge.svg)](https://github.com/batigozen/voicekit/actions/workflows/pipeline.yml)
+[![python](https://img.shields.io/badge/python-3.12-blue.svg)](pyproject.toml)
+[![image](https://img.shields.io/badge/ghcr.io-batigozen%2Fvoicekit-2496ed)](https://github.com/batigozen/voicekit/pkgs/container/voicekit)
+[![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 `voicekit` is a lightweight Python 3.12 service for monitoring SIP trunks and summarizing voice quality from Call Detail Records (CDRs). Built for telecom operations teams running on Kubernetes, it actively probes SIP peers with UDP `OPTIONS` pings, aggregates per-trunk and hourly ASR/PDD/duration statistics from CDR exports, and exposes Prometheus metrics alongside `/healthz` and `/readyz` probes with a single runtime dependency (`pyyaml`).
 
 ## Quickstart

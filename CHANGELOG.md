@@ -7,6 +7,12 @@ contract and will not change without a major version.
 
 ### Added
 
+- **A smoke test in the build job**: the built image is started, `/healthz` must answer within
+  30 s and `/metrics` must expose a `voicekit_trunk_up` line, or the job fails. Since `promote`
+  needs `build`, a container that cannot start never becomes a pin PR. `/healthz` rather than
+  `/readyz` on purpose — readiness is false until the first probe round, which would make a
+  perfectly good image fail a five-second check.
+
 - `voicekit fraud` / `voicekit.fraud` — a rule-based toll-fraud scorer (a heuristic, not a model)
   over the existing CDR CSV. Per trunk, it combines premium-rate destination share,
   out-of-business-hours share and peak calls per UTC clock hour into a 0–100 score
