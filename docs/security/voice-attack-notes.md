@@ -81,11 +81,22 @@ WARNING: <script>: pike-block src=10.42.0.87:51150 method=INVITE ua=[friendly-sc
 **Caught:** every blocked packet, with source and User-Agent; normal probes unaffected; the flood
 cannot be used to exhaust the peer's reply budget any more.
 
-**Missed — and this is the honest part:** none of it reaches Prometheus. The block counters live
-in Kamailio's own stats, so nobody is *alerted*; a human has to read logs. The image ships
-`xhttp_prom.so`, so exposing Kamailio metrics on a `/metrics` endpoint and alerting on
-`pike block rate > 0` is the next step, not a mystery. Until then the detection is forensic, not
-operational.
+**Missed — and this is the honest part:** at the time of the drill, none of it reached
+Prometheus, so the detection was forensic rather than operational. That has since been fixed, and
+not the way this document first planned.
+
+`xhttp_prom.so` is the obvious route and it does not work in this build: the module loads, but it
+exports **no script functions** — `xhttp_prom_reply` and `xhttp_prom_dispatch` both fail to parse
+(`unknown command, missing loadmodule?` while the module is demonstrably loaded). Its exports are
+KEMI-only, which would mean dragging an interpreter module in behind it.
+
+What shipped instead: `statsd.so` (which *does* export script functions) increments `pike_block`
+for every refusal, a `prom/statsd-exporter` sidecar in the peer pod turns that into a Prometheus
+counter on port 9102, a ServiceMonitor scrapes it, and `SipPeerRateLimiting` fires when the rate
+stays above six refusals a minute for five minutes.
+
+Proven end to end: a 5-minute flood at 50 pps was refused continuously and the alert went
+**firing** with `rate(pike_block[5m]) = 40.2/s` in the `voice` namespace.
 
 **Also missed:** the peer is still a stateless 405 machine with no TLS and no authentication. The
 rate limit protects availability, not integrity. That is acceptable for a probe target inside a
@@ -94,9 +105,11 @@ build plan draws ("the Asterisk trunk is a local test peer, not a real one").
 
 ## Next
 
-- Kamailio metrics via `xhttp_prom` → ServiceMonitor → an alert on sustained blocks.
 - The toll-fraud piece from the plan: a scorer over CDR rows that flags a trunk whose
-  premium-prefix share jumps, replayed from a synthetic 02:00 incident.
+  premium-prefix share jumps, replayed from a synthetic 02:00 incident. **Shipped** as
+  `voicekit fraud`; the 02:00 replay scores 92.5 and exits 1.
+- Alert on *volume* as well as refusals: a slow scan that stays under the pike limit is invisible
+  to both the limiter and this alert.
 
 ## Addendum — the defence took out the monitoring (same day)
 
