@@ -56,8 +56,7 @@ def _quiet_rows(trunk: str, day: int = 8) -> list[str]:
     """Six domestic calls, one per hour from 10:00 to 15:00 UTC."""
     base = datetime(2026, 12, day, 10, 0, tzinfo=UTC)
     return [
-        _row(f"q{day}-{i}", trunk, base + timedelta(hours=i), f"02079460{i:03d}")
-        for i in range(6)
+        _row(f"q{day}-{i}", trunk, base + timedelta(hours=i), f"02079460{i:03d}") for i in range(6)
     ]
 
 
@@ -134,8 +133,9 @@ def test_rate_spike_is_capped_and_clock_hour_based() -> None:
     start = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
     # 60 calls in one clock hour: rate term caps at 1.0.
     recs = [
-        CdrRecord(f"c{i}", "t", start + timedelta(seconds=i), None, start + timedelta(seconds=i),
-                  "020")
+        CdrRecord(
+            f"c{i}", "t", start + timedelta(seconds=i), None, start + timedelta(seconds=i), "020"
+        )
         for i in range(60)
     ]
     risk = score_trunk("t", recs)
@@ -144,10 +144,22 @@ def test_rate_spike_is_capped_and_clock_hour_based() -> None:
 
     # 12:59 and 13:01 are two minutes apart but different clock hours.
     edge = [
-        CdrRecord("a", "t", datetime(2026, 12, 8, 12, 59, tzinfo=UTC), None,
-                  datetime(2026, 12, 8, 12, 59, tzinfo=UTC), "020"),
-        CdrRecord("b", "t", datetime(2026, 12, 8, 13, 1, tzinfo=UTC), None,
-                  datetime(2026, 12, 8, 13, 1, tzinfo=UTC), "020"),
+        CdrRecord(
+            "a",
+            "t",
+            datetime(2026, 12, 8, 12, 59, tzinfo=UTC),
+            None,
+            datetime(2026, 12, 8, 12, 59, tzinfo=UTC),
+            "020",
+        ),
+        CdrRecord(
+            "b",
+            "t",
+            datetime(2026, 12, 8, 13, 1, tzinfo=UTC),
+            None,
+            datetime(2026, 12, 8, 13, 1, tzinfo=UTC),
+            "020",
+        ),
     ]
     assert score_trunk("t", edge).max_dials_per_hour == 1
 
@@ -238,9 +250,7 @@ def test_cli_quiet_trunk_exits_zero(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert "trunk-quiet" in out
 
 
-def test_cli_burst_exits_one_and_warns(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_burst_exits_one_and_warns(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = _write_csv(tmp_path, _burst_rows("trunk-hit"))
     assert main(["fraud", "--cdr", str(path)]) == 1
     captured = capsys.readouterr()
