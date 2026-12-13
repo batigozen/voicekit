@@ -9,6 +9,15 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from voicekit.config import ConfigError, load_config
+from voicekit.fraud import (
+    BUSINESS_HOURS,
+    PREMIUM_PREFIXES,
+    format_risk_table,
+    parse_business_hours,
+    parse_premium_prefixes,
+    risks_to_json,
+    score_records,
+)
 from voicekit.probe import format_probe_table, probe_all
 from voicekit.report import (
     ReportError,
@@ -78,6 +87,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional trailing time window (e.g. 15m, 1h, 24h).",
     )
 
+    fraud_parser = subparsers.add_parser(
+        "fraud",
+        help="Score each trunk for toll-fraud patterns (premium, out-of-hours, dial-rate burst).",
+    )
+    fraud_parser.add_argument(
+        "--cdr",
+        required=True,
+        help="Path to input CDR CSV file.",
+    )
+    fraud_parser.add_argument(
+        "--window",
+        default=None,
+        help="Optional trailing time window (e.g. 15m, 1h, 24h).",
+    )
+    fraud_parser.add_argument(
+        "--threshold",
+        type=float,
+        default=50.0,
+        help="Alert threshold on the 0-100 score; exit 1 if any trunk reaches it (default: 50).",
+    )
+    fraud_parser.add_argument(
+        "--business-hours",
+        default=f"{BUSINESS_HOURS[0]}-{BUSINESS_HOURS[1]}",
+        help="Business hours as START-END UTC hours, half-open (default: %(default)s).",
+    )
+    fraud_parser.add_argument(
+        "--premium-prefixes",
+        default=None,
+        help=f"Comma-separated premium-rate prefixes (default: {','.join(PREMIUM_PREFIXES)}).",
+    )
+    fraud_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print JSON instead of the table.",
+    )
+
     serve_parser = subparsers.add_parser(
         "serve",
         help="Run the HTTP metrics/health server with background SIP trunk probing.",
@@ -141,6 +186,39 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_fraud(args: argparse.Namespace) -> int:
+    try:
+        business_hours = parse_business_hours(args.business_hours)
+        prefixes = (
+            parse_premium_prefixes(args.premium_prefixes)
+            if args.premium_prefixes is not None
+            else PREMIUM_PREFIXES
+        )
+        window = parse_window(args.window) if args.window is not None else None
+        records = load_cdrs(args.cdr)
+    except ReportError as exc:
+        logger.error("%s", exc)
+        return 2
+
+    filtered = filter_by_window(records, window)
+    risks = score_records(filtered, prefixes=prefixes, business_hours=business_hours)
+    if args.json:
+        sys.stdout.write(risks_to_json(risks) + "\n")
+    else:
+        sys.stdout.write(format_risk_table(risks))
+    sys.stdout.flush()
+
+    flagged = [r for r in risks if r.score >= args.threshold]
+    for risk in flagged:
+        logger.warning(
+            "trunk %s scored %.1f (threshold %.1f): possible toll fraud",
+            risk.trunk,
+            risk.score,
+            args.threshold,
+        )
+    return 1 if flagged else 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     try:
         config = load_config(
@@ -174,6 +252,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_probe(args)
     if args.command == "report":
         return _cmd_report(args)
+    if args.command == "fraud":
+        return _cmd_fraud(args)
     if args.command == "serve":
         return _cmd_serve(args)
     parser.error(f"unknown command: {args.command}")

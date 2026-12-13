@@ -52,6 +52,44 @@ HOUR_UTC           ATTEMPTED  ANSWERED    ASR  MEAN_PDD_S  P95_PDD_S  MEAN_DUR_S
 TOTAL                     42        33  78.6%       1.806      4.540       174.8
 ```
 
+### Toll-fraud scoring: `voicekit fraud`
+
+Flags trunks whose call pattern looks like the classic compromised-extension premium-rate fraud:
+a burst of calls to expensive destinations, at night, faster than people dial. It is a rule-based
+heuristic, not a machine-learning model: three ratios, fixed weights, one threshold. The CDR schema
+has no extension column, so scoring is per trunk only.
+
+For each trunk (after the optional `--window` slice):
+
+- `premium_share`: fraction of calls whose destination digits (non-digits stripped) start with a
+  premium-rate prefix (default `1900, 449, 882, 883, 979, 0900, 0906, 0909`; override with
+  `--premium-prefixes`).
+- `out_of_hours_share`: fraction of calls started outside `--business-hours` (UTC, half-open
+  `[START, END)`, default `8-20`).
+- `rate_spike = min(1.0, max_dials_per_hour / 30)`, where `max_dials_per_hour` is the largest number
+  of calls started in the same UTC clock hour.
+
+```
+score = 100 * (0.6 * premium_share + 0.3 * out_of_hours_share + 0.1 * rate_spike)   # 0-100, 1 dp
+```
+
+Exit `0` if every trunk is below `--threshold` (default `50`), `1` if at least one trunk is at or
+above it, `2` on a bad CDR file or option. `--json` prints the same rows as JSON (exit code
+unchanged). The sample file is daytime domestic traffic, so all three trunks score low:
+
+```text
+$ voicekit fraud --cdr sample/cdrs.csv; echo "exit $?"
+TRUNK           CALLS  PREMIUM  OUT_OF_HOURS  MAX_PER_HOUR  PREMIUM_SHARE  OOH_SHARE  SCORE
+--------------  -----  -------  ------------  ------------  -------------  ---------  -----
+asterisk-local     14        0             0             4           0.0%       0.0%    1.3
+carrier-east       14        0             0             4           0.0%       0.0%    1.3
+carrier-west       14        0             0             4           0.0%       0.0%    1.3
+exit 0
+```
+
+For comparison, a single trunk making 40 calls between 01:00 and 03:00 UTC, 35 of them to
+`+1 900 …`, scores 89.2 (0.6 × 0.875 + 0.3 × 1.0 + 0.1 × 20/30) and exits `1`.
+
 ### 3. `voicekit serve`
 
 Starts a threaded stdlib HTTP server exposing `/healthz` (always `200`), `/readyz` (`503` until the first probe round completes, `200` afterward), and `/metrics` in Prometheus text exposition format, while probing configured trunks in a background thread every `--probe-interval` seconds.
