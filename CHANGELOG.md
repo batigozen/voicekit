@@ -7,6 +7,10 @@ contract and will not change without a major version.
 
 ### Added
 
+- `docs/security/voice-attack-notes.md` — Layer 6: the peer attacked from a pod in the cluster
+  (enumeration, 12 REGISTER attempts, 2000 INVITEs at 200 pps), the measurements that came out,
+  and the pike-based remediation that cut answered flood traffic from 100 % to under 1 % while
+  writing a log line per block.
 - `docs/incidents/` — four of the six Layer 5 drills now: 1 (hard kill), 4 (a release that is
   Ready but cannot reach the trunk — hook failed, alert fired, and Argo's retry policy turned two
   minutes of detection into thirteen of restore), 5 (config drift) and 6 (the peer disappears).
