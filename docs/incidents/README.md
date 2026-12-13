@@ -17,16 +17,22 @@ Measurement notes, so the numbers can be read honestly:
 | # | Drill | Status | Postmortem |
 | --- | --- | --- | --- |
 | 1 | Hard-kill the only replica | **done** — 18 s, no alert | [01-pod-kill.md](01-pod-kill.md) |
-| 2 | Memory limit below the working set | pending | — |
-| 3 | Node drain | pending | — |
+| 2 | Memory limit below the working set | **done** — 20Mi survived, 12Mi OOM-looped, Degraded after 120 s | [02-memory-starvation.md](02-memory-starvation.md) |
+| 3 | Node maintenance on one node | **done** — PDB refused the second eviction with a 429; drain hung | [03-node-drain.md](03-node-drain.md) |
 | 4 | Release that is Ready but cannot reach the trunk | **done** — hook failed, alert fired, 13 min to restore | [04-bad-rollout.md](04-bad-rollout.md) |
 | 5 | Config drift vs Argo self-heal | **done** — 16 s, no human | [05-config-drift.md](05-config-drift.md) |
 | 6 | Dependency failure (peer down) | **done** — alert in 1 min 54 s | [06-dependency-failure.md](06-dependency-failure.md) |
 
-Drills 2 and 3 remain: a memory limit worth starving (the current 128Mi is above the working
-set, so it needs a deliberate squeeze), and a node drain on a cluster that has exactly one node —
-which is a drill about admission, not about failover.
+All six are done. Three of them changed the platform rather than just describing it:
 
-Drill 4 also produced two fixes worth doing: `retry.limit: 5` turned a two-minute detection into
-a thirteen-minute restore, and nothing alerts on Argo's own sync status, so a wedged application
-is invisible until someone looks.
+- **Drill 4** produced `retry.limit: 2` (five retries turned a two-minute detection into a
+  thirteen-minute restore) and the Argo CD scrape + `ArgoAppDegraded`/`ArgoAppStuckOutOfSync`
+  rules — before that, a wedged application was invisible.
+- **Drill 2** measured the real memory floor (about 20 MB against a 128Mi limit) and produced
+  `progressDeadlineSeconds: 120`: a rollout that can never become ready used to say
+  `Progressing` for ten minutes.
+- **Drill 3** showed the PDB refusing an eviction with a real 429, and a `drain --dry-run=server`
+  hanging for five minutes on the single-node deadlock.
+
+Open follow-ups the drills named: an alert on pods Pending for more than two minutes, and a
+verified restore path for anything that cordons or suspends self-heal.
