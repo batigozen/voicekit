@@ -7,6 +7,14 @@ contract and will not change without a major version.
 
 ### Added
 
+- `voicekit fraud` / `voicekit.fraud` — a rule-based toll-fraud scorer (a heuristic, not a model)
+  over the existing CDR CSV. Per trunk, it combines premium-rate destination share,
+  out-of-business-hours share and peak calls per UTC clock hour into a 0–100 score
+  (`0.6 / 0.3 / 0.1` weights). It exits `1` when any trunk reaches `--threshold` (default 50), so
+  the 02:00 burst to premium numbers from a compromised extension gets a non-zero exit instead of
+  only showing up on the invoice. `--window`, `--business-hours`, `--premium-prefixes` and `--json`
+  are supported. Scoring is per trunk only, because the CDR has no extension column.
+
 - `docs/security/voice-attack-notes.md` — Layer 6: the peer attacked from a pod in the cluster
   (enumeration, 12 REGISTER attempts, 2000 INVITEs at 200 pps), the measurements that came out,
   and the pike-based remediation that cut answered flood traffic from 100 % to under 1 % while
